@@ -16,6 +16,7 @@ import { supabase } from '../../services/supabase';
 import { getActiveCourse, getCourses } from '../../services/courseService';
 import { getUserAdventureStats, getUserProfile } from '../../services/progressService';
 import CourseListScreen from '../courses/CourseListScreen';
+import ProfileScreen from '../profile/ProfileScreen';
 import MascotHead from '../../components/ui/MascotHead';
 import {
   IconBook,
@@ -117,6 +118,20 @@ export default function Dashboard() {
 
   // Render view berdasarkan tab yang dipilih
   const renderTabContent = () => {
+    if (activeTab === 'Profil') {
+      return (
+      <ProfileScreen
+      profile={profile}
+      stats={stats}
+      totalLessons={allCourses.reduce(
+        (total, course) => total + (course.lessons?.length || 0),
+        0
+        )}
+        onLogout={handleLogout}
+        onProfileUpdated={updatedProfile => setProfile(updatedProfile)}
+        />
+      );
+    }
     if (activeTab === 'Belajar') {
       return <CourseListScreen navigation={navigation} />;
     }
@@ -137,39 +152,6 @@ export default function Dashboard() {
             <Text style={styles.btnPrimaryYellowText}>Mulai Tantangan</Text>
           </TouchableOpacity>
         </View>
-      );
-    }
-
-    if (activeTab === 'Profil') {
-      return (
-        <ScrollView style={styles.tabContentScroll} showsVerticalScrollIndicator={false}>
-          <View style={styles.profileHeaderCard}>
-            <MascotHead width={80} height={80} />
-            <Text style={styles.profileName}>{profile?.full_name || 'Pengguna MangKi'}</Text>
-            {profile?.username && <Text style={styles.profileUsername}>@{profile.username}</Text>}
-
-            <View style={styles.profileStatsRow}>
-              <View style={styles.profileStatItem}>
-                <Text style={styles.profileStatVal}>{profile?.xp ?? 0}</Text>
-                <Text style={styles.profileStatLbl}>Total XP</Text>
-              </View>
-              <View style={styles.profileDivider} />
-              <View style={styles.profileStatItem}>
-                <Text style={styles.profileStatVal}>{profile?.streak ?? 0} Hari</Text>
-                <Text style={styles.profileStatLbl}>Streak Aktif</Text>
-              </View>
-              <View style={styles.profileDivider} />
-              <View style={styles.profileStatItem}>
-                <Text style={styles.profileStatVal}>{stats.totalStars}</Text>
-                <Text style={styles.profileStatLbl}>Bintang</Text>
-              </View>
-            </View>
-          </View>
-
-          <TouchableOpacity style={styles.btnLogout} activeOpacity={0.85} onPress={handleLogout}>
-            <Text style={styles.btnLogoutText}>Keluar dari Akun</Text>
-          </TouchableOpacity>
-        </ScrollView>
       );
     }
 
