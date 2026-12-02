@@ -97,7 +97,7 @@ export default function GameplayScreen({ route, navigation }) {
     setIsRunning(true);
     let idx = 1;
 
-    timerRef.current = setInterval(() => {
+    timerRef.current = setInterval(async () => {
       if (idx < result.steps.length) {
         const stepData = result.steps[idx];
         setMonkeyPos({
@@ -114,7 +114,7 @@ export default function GameplayScreen({ route, navigation }) {
         setActiveBlockIdx(-1);
 
         if (result.status === 'SUCCESS') {
-          saveLevelStars(currentLevelId, result.stars);
+          await saveLevelStars(currentLevelId, result.stars);
           setStatusBanner({
             type: 'success',
             text: 'Berhasil! Monyet sampai ke pisang!',

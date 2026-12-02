@@ -14,7 +14,6 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../services/supabase';
 import MascotHead from '../../components/ui/MascotHead';
-import { IconSprout } from '../../components/ui/Icons';
 
 const SETTINGS_KEY = '@mangkicode_profile_settings_v1';
 const GREEN = '#1E5E3A';
@@ -41,7 +40,6 @@ function SettingRow({ title, description, value, onValueChange }) {
 export default function ProfileScreen({
   profile,
   stats,
-  totalLessons,
   onLogout,
   onProfileUpdated,
 }){
@@ -125,10 +123,6 @@ export default function ProfileScreen({
 
   const completed = stats?.completedLessonsCount || 0;
   const stars = stats?.totalStars || 0;
-  const total = totalLessons || 0;
-  
-  const progressPercentage =
-  total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
   const xp = profile?.xp || 0;
   const streak = profile?.streak || 0;
   const name = profile?.full_name || 'Pengguna MangKi';
@@ -175,28 +169,6 @@ export default function ProfileScreen({
             <Text style={styles.statValue}>{stars}</Text>
             <Text style={styles.statLabel}>Bintang</Text>
           </View>
-        </View>
-      </View>
-
-      <View style={styles.section}>
-        <View style={styles.sectionHeadingRow}>
-          <Text style={styles.sectionTitle}>Progres Belajar</Text>
-          <Text style={styles.sectionMeta}>{completed} pelajaran selesai</Text>
-        </View>
-        <View style={styles.progressCard}>
-          <View style={styles.progressTop}>
-            <View style={styles.progressIcon}><IconSprout size={22} color={GREEN} /></View>
-            <View style={styles.progressText}>
-              <Text style={styles.progressTitle}>Terus bertumbuh!</Text>
-              <Text style={styles.progressDesc}>Setiap pelajaran membawamu selangkah lebih dekat menjadi jago coding.</Text>
-            </View>
-          </View>
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${progressPercentage}%` }]} />
-          </View>
-          <Text style={styles.progressFoot}>
-          {completed} dari {total} pelajaran • {progressPercentage}% selesai
-          </Text>
         </View>
       </View>
 
@@ -299,15 +271,6 @@ const styles = StyleSheet.create({
   sectionHeadingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 11 },
   sectionTitle: { color: '#292524', fontSize: 16, fontWeight: '800' },
   sectionMeta: { color: '#8A8A82', fontSize: 11, fontWeight: '600' },
-  progressCard: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 16, borderWidth: 1, borderColor: '#E8E5DC' },
-  progressTop: { flexDirection: 'row', alignItems: 'center' },
-  progressIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: GREEN_LIGHT, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
-  progressText: { flex: 1 },
-  progressTitle: { color: '#292524', fontSize: 14, fontWeight: '800' },
-  progressDesc: { color: '#78716C', fontSize: 11, lineHeight: 16, marginTop: 3 },
-  progressTrack: { height: 9, borderRadius: 8, backgroundColor: '#E7E5E4', overflow: 'hidden', marginTop: 17 },
-  progressFill: { height: '100%', borderRadius: 8, backgroundColor: '#65A875' },
-  progressFoot: { color: '#8A8A82', fontSize: 10, marginTop: 7 },
   badgesGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   badgeCard: { width: '48.3%', minHeight: 156, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E8E5DC', borderRadius: 17, padding: 12, marginBottom: 10 },
   badgeLocked: { backgroundColor: '#F5F4F0' },

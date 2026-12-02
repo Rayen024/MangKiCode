@@ -5,9 +5,9 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MODUL_BELAJAR } from '../../data/modulBelajar';
 import {
   saveExerciseResult,
@@ -114,7 +114,7 @@ export default function QuizScreen({ route, navigation }) {
   if (isFinished) {
     const isPerfect = score === totalQuestions;
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <StatusBar backgroundColor="#FAF9F5" barStyle="dark-content" />
         <View style={styles.summaryContainer}>
           <MascotHead width={96} height={96} />
@@ -222,7 +222,7 @@ export default function QuizScreen({ route, navigation }) {
 
   if (!currentQ) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={styles.summaryContainer}>
           <Text style={styles.summaryTitle}>Tidak ada soal tersedia.</Text>
           <TouchableOpacity style={styles.btnSummaryDone} onPress={() => navigation.goBack()}>
@@ -238,7 +238,7 @@ export default function QuizScreen({ route, navigation }) {
     !selectedOption;
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar backgroundColor="#FAF9F5" barStyle="dark-content" />
 
       {/* ── HEADER LATIHAN ────────────────────────────────────────── */}
@@ -353,7 +353,7 @@ export default function QuizScreen({ route, navigation }) {
           </View>
         )}
 
-        <View style={{ height: 110 }} />
+        <View style={{ height: 24 }} />
       </ScrollView>
 
       {/* ── FOOTER TOMBOL AKSI ─────────────────────────────────────── */}
@@ -498,16 +498,12 @@ const styles = StyleSheet.create({
 
   // Footer
   footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
     backgroundColor: '#FAF9F5',
     borderTopWidth: 1,
     borderTopColor: '#EAE6DC',
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 22,
+    paddingBottom: 14,
   },
   btnAction: {
     height: 50,

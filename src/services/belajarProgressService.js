@@ -34,7 +34,9 @@ try {
   };
 }
 
-const STORAGE_KEY = '@mangkicode_belajar_progress_v1';
+const LEGACY_STORAGE_KEY = '@mangkicode_belajar_progress_v1';
+const STORAGE_KEY_PREFIX = '@mangkicode_belajar_progress_v1_';
+const XP_PER_MODULE = 50;
 
 // Status Modul
 export const STATUS_MODUL = {
@@ -50,6 +52,91 @@ let memoryProgress = {
   completedExerciseSets: {},
   lastPosition: {}, // { [moduleId]: { lessonIndex, pageIndex } }
 };
+let currentUserKey = null;
+
+function getStorageKey(userId) {
+  return `${STORAGE_KEY_PREFIX}${userId || 'guest'}`;
+}
+
+function emptyProgress() {
+  return {
+    completedLessons: [],
+    completedExerciseSets: {},
+    lastPosition: {},
+  };
+}
+
+function ensureUserScope(userId) {
+  const nextKey = userId || 'guest';
+  if (currentUserKey !== nextKey) {
+    memoryProgress = emptyProgress();
+    currentUserKey = nextKey;
+    return true;
+  }
+  return false;
+}
+
+async function resolveCurrentUserId(userIdOverride = null) {
+  if (userIdOverride) return userIdOverride;
+  try {
+    const { data: { user } } = await supabaseInstance.auth.getUser();
+    return user?.id || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function applyAutoHeal(progressObj) {
+  MODUL_BELAJAR.forEach(mod => {
+    const finalKey = getExerciseSetKey(mod.id, mod.pelajaran.length);
+    const finalRes = progressObj.completedExerciseSets[finalKey];
+    if (isExerciseSetPassed(finalRes)) {
+      mod.pelajaran.forEach(p => {
+        if (!progressObj.completedLessons.includes(p.id)) {
+          progressObj.completedLessons.push(p.id);
+        }
+      });
+      const sets = getExerciseSetsForModule(mod);
+      sets.forEach(s => {
+        if (!isExerciseSetPassed(progressObj.completedExerciseSets[s.key])) {
+          progressObj.completedExerciseSets[s.key] = {
+            score: s.soalList.length,
+            total: s.soalList.length,
+            completedAt: new Date().toISOString(),
+          };
+        }
+      });
+    }
+  });
+}
+
+function mergeProgressData(localData, remoteData) {
+  const mergedLessonsSet = new Set([
+    ...(Array.isArray(localData?.completedLessons) ? localData.completedLessons : []),
+    ...(Array.isArray(remoteData?.completedLessons) ? remoteData.completedLessons : []),
+  ]);
+
+  const mergedSets = { ...(remoteData?.completedExerciseSets || {}) };
+  Object.entries(localData?.completedExerciseSets || {}).forEach(([key, localRes]) => {
+    const remoteRes = mergedSets[key];
+    if (!remoteRes || (Number(localRes?.score) || 0) >= (Number(remoteRes?.score) || 0)) {
+      mergedSets[key] = localRes;
+    }
+  });
+
+  const mergedPositions = {
+    ...(remoteData?.lastPosition || {}),
+    ...(localData?.lastPosition || {}),
+  };
+
+  const merged = {
+    completedLessons: Array.from(mergedLessonsSet),
+    completedExerciseSets: mergedSets,
+    lastPosition: mergedPositions,
+  };
+  applyAutoHeal(merged);
+  return merged;
+}
 
 /**
  * Mengambil key ID unik untuk sebuah set latihan
@@ -228,74 +315,139 @@ export function calculateOverallProgress(allModules = MODUL_BELAJAR, progress = 
 }
 
 /**
- * Memuat progres dari penyimpanan lokal (AsyncStorage)
+ * Menyimpan snapshot data progres ke AsyncStorage (dan sinkron ke Supabase jika login)
  */
-export async function loadBelajarProgress() {
+async function persistProgress(userIdOverride = null, syncToRemote = true) {
+  const userId = await resolveCurrentUserId(userIdOverride);
   try {
-    const raw = await AsyncStorageInstance.getItem(STORAGE_KEY);
+    await AsyncStorageInstance.setItem(getStorageKey(userId), JSON.stringify(memoryProgress));
+  } catch (err) {
+    console.warn('Gagal menyimpan progres belajar ke AsyncStorage:', err);
+  }
+
+  if (!syncToRemote || !userId || typeof supabaseInstance?.from !== 'function') {
+    return;
+  }
+
+  try {
+    const { error } = await supabaseInstance.from('user_module_progress').upsert(
+      {
+        user_id: userId,
+        completed_lessons: memoryProgress.completedLessons,
+        completed_exercise_sets: memoryProgress.completedExerciseSets,
+        last_position: memoryProgress.lastPosition,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+    if (error) {
+      console.warn('Gagal menyinkronkan progres modul ke Supabase:', error.message);
+    }
+
+    // Sinkronkan XP minimum berdasarkan jumlah modul yang selesai
+    const completedModulesCount = MODUL_BELAJAR.filter(m =>
+      isModuleCompleted(m, memoryProgress)
+    ).length;
+    const minXp = completedModulesCount * XP_PER_MODULE;
+    if (minXp > 0) {
+      const { data: prof } = await supabaseInstance
+        .from('profiles')
+        .select('xp')
+        .eq('id', userId)
+        .single();
+      if (prof && (Number(prof.xp) || 0) < minXp) {
+        await supabaseInstance
+          .from('profiles')
+          .update({ xp: minXp })
+          .eq('id', userId);
+      }
+    }
+  } catch (err) {
+    console.warn('Error sync progres modul ke Supabase:', err?.message || err);
+  }
+}
+
+/**
+ * Memuat progres dari penyimpanan lokal (AsyncStorage) dan menyinkronkan dengan Supabase
+ */
+export async function loadBelajarProgress(userIdOverride = null) {
+  const userId = await resolveCurrentUserId(userIdOverride);
+  ensureUserScope(userId);
+
+  try {
+    let raw = await AsyncStorageInstance.getItem(getStorageKey(userId));
+
+    // Migrasi data lama dari kunci non-user jika tersedia agar progres sebelumnya tidak hilang
+    if (!raw) {
+      const legacyRaw = await AsyncStorageInstance.getItem(LEGACY_STORAGE_KEY);
+      if (legacyRaw) {
+        raw = legacyRaw;
+        await AsyncStorageInstance.setItem(getStorageKey(userId), legacyRaw);
+        await AsyncStorageInstance.removeItem(LEGACY_STORAGE_KEY);
+      }
+    }
+
     if (raw) {
       const parsed = JSON.parse(raw);
-      memoryProgress = {
+      const localData = {
         completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
         completedExerciseSets: parsed.completedExerciseSets || {},
         lastPosition: parsed.lastPosition || {},
       };
+      memoryProgress = mergeProgressData(localData, memoryProgress);
+    }
 
-      // Auto-heal: jika latihan akhir modul selesai 100%, pastikan seluruh modul tuntas
-      MODUL_BELAJAR.forEach(mod => {
-        const finalKey = getExerciseSetKey(mod.id, mod.pelajaran.length);
-        const finalRes = memoryProgress.completedExerciseSets[finalKey];
-        if (isExerciseSetPassed(finalRes)) {
-          mod.pelajaran.forEach(p => {
-            if (!memoryProgress.completedLessons.includes(p.id)) {
-              memoryProgress.completedLessons.push(p.id);
-            }
-          });
-          const sets = getExerciseSetsForModule(mod);
-          sets.forEach(s => {
-            if (!isExerciseSetPassed(memoryProgress.completedExerciseSets[s.key])) {
-              memoryProgress.completedExerciseSets[s.key] = {
-                score: s.soalList.length,
-                total: s.soalList.length,
-                completedAt: new Date().toISOString(),
-              };
-            }
-          });
+    // Sinkronkan dengan Supabase jika user login
+    if (userId && typeof supabaseInstance?.from === 'function') {
+      const { data, error } = await supabaseInstance
+        .from('user_module_progress')
+        .select('completed_lessons, completed_exercise_sets, last_position')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (!error && data) {
+        const remoteData = {
+          completedLessons: Array.isArray(data.completed_lessons) ? data.completed_lessons : [],
+          completedExerciseSets: data.completed_exercise_sets || {},
+          lastPosition: data.last_position || {},
+        };
+        const merged = mergeProgressData(memoryProgress, remoteData);
+        const localAhead =
+          merged.completedLessons.length > remoteData.completedLessons.length ||
+          Object.keys(merged.completedExerciseSets).length >
+            Object.keys(remoteData.completedExerciseSets).length;
+
+        memoryProgress = merged;
+        await AsyncStorageInstance.setItem(getStorageKey(userId), JSON.stringify(memoryProgress));
+
+        if (localAhead) {
+          await persistProgress(userId, true);
         }
-      });
+      } else if (!error && !data && memoryProgress.completedLessons.length > 0) {
+        // Belum ada baris di Supabase tetapi sudah ada progres lokal -> unggah ke Supabase
+        await persistProgress(userId, true);
+      }
     }
   } catch (err) {
-    console.warn('Gagal memuat progres belajar dari AsyncStorage:', err);
+    console.warn('Gagal memuat progres belajar:', err?.message || err);
   }
-  return { ...memoryProgress };
-}
 
-/**
- * Menyimpan snapshot data progres ke AsyncStorage
- */
-async function persistProgress() {
-  try {
-    await AsyncStorageInstance.setItem(STORAGE_KEY, JSON.stringify(memoryProgress));
-  } catch (err) {
-    console.warn('Gagal menyimpan progres belajar ke AsyncStorage:', err);
-  }
+  return { ...memoryProgress };
 }
 
 /**
  * Menandai satu pelajaran selesai
  */
 export async function markLessonCompleted(moduleId, lessonId) {
+  const userId = await resolveCurrentUserId();
+  const scopeChanged = ensureUserScope(userId);
+  if (scopeChanged) {
+    await loadBelajarProgress(userId);
+  }
+
   if (!memoryProgress.completedLessons.includes(lessonId)) {
     memoryProgress.completedLessons.push(lessonId);
-    await persistProgress();
-
-    // Sinkronisasi opsional ke Supabase jika login
-    try {
-      const { data: { user } } = await supabaseInstance.auth.getUser();
-      if (user) {
-        console.log(`[Supabase Sync] Pelajaran ${lessonId} selesai untuk user ${user.id}`);
-      }
-    } catch (_) {}
+    await persistProgress(userId, true);
   }
   return { ...memoryProgress };
 }
@@ -304,6 +456,12 @@ export async function markLessonCompleted(moduleId, lessonId) {
  * Menandai seluruh pelajaran di sebuah modul selesai
  */
 export async function markAllLessonsCompleted(moduleId) {
+  const userId = await resolveCurrentUserId();
+  const scopeChanged = ensureUserScope(userId);
+  if (scopeChanged) {
+    await loadBelajarProgress(userId);
+  }
+
   const module = MODUL_BELAJAR.find(m => m.id === moduleId);
   if (!module) return { ...memoryProgress };
 
@@ -316,7 +474,7 @@ export async function markAllLessonsCompleted(moduleId) {
   });
 
   if (changed) {
-    await persistProgress();
+    await persistProgress(userId, true);
   }
   return { ...memoryProgress };
 }
@@ -325,6 +483,12 @@ export async function markAllLessonsCompleted(moduleId) {
  * Menyimpan hasil pengerjaan satu set latihan
  */
 export async function saveExerciseResult(moduleId, setelahPelajaran, score, total) {
+  const userId = await resolveCurrentUserId();
+  const scopeChanged = ensureUserScope(userId);
+  if (scopeChanged) {
+    await loadBelajarProgress(userId);
+  }
+
   const numSetelah = Number(setelahPelajaran);
   const key = getExerciseSetKey(moduleId, numSetelah);
 
@@ -357,7 +521,7 @@ export async function saveExerciseResult(moduleId, setelahPelajaran, score, tota
     });
   }
 
-  await persistProgress();
+  await persistProgress(userId, true);
   return { ...memoryProgress };
 }
 
@@ -365,11 +529,17 @@ export async function saveExerciseResult(moduleId, setelahPelajaran, score, tota
  * Menyimpan posisi terakhir yang dibuka (untuk fitur resume)
  */
 export async function saveLastPosition(moduleId, lessonIndex, pageIndex = 0) {
+  const userId = await resolveCurrentUserId();
+  const scopeChanged = ensureUserScope(userId);
+  if (scopeChanged) {
+    await loadBelajarProgress(userId);
+  }
+
   if (!memoryProgress.lastPosition) {
     memoryProgress.lastPosition = {};
   }
   memoryProgress.lastPosition[moduleId] = { lessonIndex, pageIndex };
-  await persistProgress();
+  await persistProgress(userId, false);
   return { ...memoryProgress };
 }
 
@@ -381,14 +551,19 @@ export function getLastPosition(moduleId, progress = memoryProgress) {
 }
 
 /**
+ * Menghapus state memori saat logout/ganti akun tanpa menghapus data tersimpan di perangkat
+ */
+export function resetBelajarProgressMemory() {
+  memoryProgress = emptyProgress();
+  currentUserKey = null;
+}
+
+/**
  * Reset progres (digunakan untuk pengujian)
  */
 export async function resetBelajarProgress() {
-  memoryProgress = {
-    completedLessons: [],
-    completedExerciseSets: {},
-    lastPosition: {},
-  };
-  await persistProgress();
+  const userId = await resolveCurrentUserId();
+  memoryProgress = emptyProgress();
+  await persistProgress(userId, false);
   return { ...memoryProgress };
 }

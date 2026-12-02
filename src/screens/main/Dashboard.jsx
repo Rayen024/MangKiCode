@@ -11,10 +11,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { supabase } from '../../services/supabase';
 import { getActiveCourse, getCourses } from '../../services/courseService';
 import { getUserAdventureStats, getUserProfile } from '../../services/progressService';
+import { resetGameProgressMemory } from '../../utils/gameProgress';
+import { resetBelajarProgressMemory } from '../../services/belajarProgressService';
 import CourseListScreen from '../courses/CourseListScreen';
 import ProfileScreen from '../profile/ProfileScreen';
 import MascotHead from '../../components/ui/MascotHead';
@@ -31,6 +33,7 @@ import {
 
 export default function Dashboard() {
   const navigation = useNavigation();
+  const route = useRoute();
 
   // State
   const [profile, setProfile] = useState(null);
@@ -42,6 +45,13 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState('Beranda'); // Beranda | Belajar | Permainan | Profil
   const [modalInfo, setModalInfo] = useState(null);
 
+  useEffect(() => {
+    const requestedTab = route?.params?.screen;
+    if (requestedTab && ['Beranda', 'Belajar', 'Permainan', 'Profil'].includes(requestedTab)) {
+      setActiveTab(requestedTab);
+    }
+  }, [route?.params?.screen]);
+
   // Load all dashboard data from Supabase / services
   const loadDashboardData = useCallback(async () => {
     try {
@@ -49,16 +59,24 @@ export default function Dashboard() {
       const { data: { user } } = await supabase.auth.getUser();
 
       if (user) {
-        // Ambil data profile dari Supabase
-        const prof = await getUserProfile(user.id);
-        setProfile(prof || { full_name: user.email?.split('@')[0] || 'Jek', streak: 0, xp: 0 });
-
-        // Ambil data progress
-        const userStats = await getUserAdventureStats(user.id);
+        // Ambil data profile & progress (termasuk bintang permainan & modul belajar)
+        const [prof, userStats] = await Promise.all([
+          getUserProfile(user.id),
+          getUserAdventureStats(user.id),
+        ]);
+        const baseProfile = prof || {
+          full_name: user.email?.split('@')[0] || 'Jek',
+          streak: 0,
+          xp: 0,
+        };
+        const effectiveXp = Math.max(baseProfile.xp || 0, userStats.earnedModuleXp || 0);
+        setProfile({ ...baseProfile, xp: effectiveXp });
         setStats(userStats);
       } else {
         // Demo profile jika belum login
-        setProfile({ full_name: 'Jek', streak: 0, xp: 0 });
+        const guestStats = await getUserAdventureStats(null);
+        setProfile({ full_name: 'Jek', streak: 0, xp: guestStats.earnedModuleXp || 0 });
+        setStats(guestStats);
       }
 
       // 2. Ambil data courses & active course
@@ -74,9 +92,11 @@ export default function Dashboard() {
     }
   }, []);
 
-  useEffect(() => {
-    loadDashboardData();
-  }, [loadDashboardData]);
+  useFocusEffect(
+    useCallback(() => {
+      loadDashboardData();
+    }, [loadDashboardData])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -91,6 +111,8 @@ export default function Dashboard() {
         style: 'destructive',
         onPress: async () => {
           await supabase.auth.signOut();
+          resetGameProgressMemory();
+          resetBelajarProgressMemory();
           navigation.replace('Login');
         },
       },
@@ -123,10 +145,6 @@ export default function Dashboard() {
       <ProfileScreen
       profile={profile}
       stats={stats}
-      totalLessons={allCourses.reduce(
-        (total, course) => total + (course.lessons?.length || 0),
-        0
-        )}
         onLogout={handleLogout}
         onProfileUpdated={updatedProfile => setProfile(updatedProfile)}
         />
@@ -230,7 +248,7 @@ export default function Dashboard() {
           </View>
 
           <Text style={styles.trailCaption}>
-            {stats.completedLessonsCount > 0 ? 'Luar biasa!' : 'Petualangan baru dimulai!'} {stats.totalStars} bintang terkumpul.
+            {stats.completedLessonsCount > 0 || stats.totalStars > 0 ? 'Luar biasa!' : 'Petualangan baru dimulai!'} {stats.totalStars} bintang terkumpul.
           </Text>
         </View>
 
@@ -384,7 +402,10 @@ export default function Dashboard() {
         <TouchableOpacity
           style={styles.navItem}
           activeOpacity={0.7}
-          onPress={() => setActiveTab('Profil')}
+          onPress={() => {
+            setActiveTab('Profil');
+            loadDashboardData();
+          }}
         >
           {activeTab === 'Profil' ? (
             <View style={styles.activeIconPill}>

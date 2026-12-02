@@ -5,10 +5,10 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
-  Alert,
+  Modal,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { MODUL_BELAJAR } from '../../data/modulBelajar';
 import {
@@ -16,12 +16,13 @@ import {
   markAllLessonsCompleted,
   saveLastPosition,
   getExerciseSetsForModule,
-  isExerciseSetCompleted,
   isExerciseSetPassed,
   isModuleCompleted,
   loadBelajarProgress,
+  getExerciseSetKey,
 } from '../../services/belajarProgressService';
 import ContentBlockRenderer from '../../components/lesson/ContentBlockRenderer';
+import MascotHead from '../../components/ui/MascotHead';
 import { IconChevronLeft, IconChevronRight } from '../../components/ui/Icons';
 
 export default function LessonScreen({ route, navigation }) {
@@ -31,6 +32,8 @@ export default function LessonScreen({ route, navigation }) {
   const [lessonIndex, setLessonIndex] = useState(initialLessonIndex);
   const [pageIndex, setPageIndex] = useState(initialPageIndex);
   const [progress, setProgress] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [completionModal, setCompletionModal] = useState(null);
   const scrollViewRef = useRef(null);
 
   const totalLessons = module.pelajaran.length;
@@ -70,11 +73,20 @@ export default function LessonScreen({ route, navigation }) {
   );
 
   useEffect(() => {
+    let active = true;
     if (scrollViewRef.current) {
       scrollViewRef.current.scrollTo({ y: 0, animated: true });
     }
-    saveLastPosition(module.id, lessonIndex, pageIndex);
-    refreshProgress();
+    const syncPositionAndProgress = async () => {
+      await saveLastPosition(module.id, lessonIndex, pageIndex);
+      if (active) {
+        await refreshProgress();
+      }
+    };
+    syncPositionAndProgress();
+    return () => {
+      active = false;
+    };
   }, [lessonIndex, pageIndex, module.id, refreshProgress]);
 
   const currentSetResult = currentSet && progress
@@ -103,10 +115,25 @@ export default function LessonScreen({ route, navigation }) {
     }
   };
 
+  const handleOpenQuiz = (targetSet = currentSet) => {
+    const setToOpen = targetSet || exerciseSets[exerciseSets.length - 1];
+    if (!setToOpen) return;
+    navigation.navigate('Quiz', {
+      moduleId: module.id,
+      setelahPelajaran: setToOpen.setelahPelajaran,
+    });
+  };
+
   const handleNext = async () => {
+    if (isSubmitting) return;
+
     if (pageIndex < totalPages - 1) {
       setPageIndex(pageIndex + 1);
-    } else {
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
       await markLessonCompleted(module.id, currentLesson.id);
 
       if (lessonIndex < totalLessons - 1) {
@@ -121,32 +148,15 @@ export default function LessonScreen({ route, navigation }) {
 
         if (done) {
           const nextMod = MODUL_BELAJAR.find(m => m.urutan === module.urutan + 1);
-          Alert.alert(
-            'Modul Selesai! 🎉',
-            `Selamat! Kamu telah menyelesaikan modul "${module.judul}" dengan seluruh latihan tuntas 100%.${nextMod ? ` Modul ${nextMod.urutan} (${nextMod.judul}) sekarang sudah terbuka!` : ''}`,
-            [
-              ...(nextMod
-                ? [
-                    {
-                      text: `Buka Modul ${nextMod.urutan} 🚀`,
-                      onPress: () => {
-                        navigation.replace('LessonDetail', {
-                          moduleId: nextMod.id,
-                          initialLessonIndex: 0,
-                          initialPageIndex: 0,
-                        });
-                      },
-                    },
-                  ]
-                : []),
-              {
-                text: 'Ke Daftar Modul',
-                onPress: () => navigation.goBack(),
-              },
-            ]
-          );
+          setCompletionModal({
+            type: 'completed',
+            nextMod,
+          });
         } else {
           // Latihan akhir modul belum tuntas 100%
+          const finalSet =
+            exerciseSets.find(s => s.setelahPelajaran === module.pelajaran.length) ||
+            exerciseSets[exerciseSets.length - 1];
           const finalKey = getExerciseSetKey(module.id, module.pelajaran.length);
           const finalRes = latestProgress.completedExerciseSets?.[finalKey];
           const hasAttempted = !!finalRes;
@@ -154,34 +164,24 @@ export default function LessonScreen({ route, navigation }) {
             ? `\nSkor saat ini: ${finalRes.score}/${finalRes.total} (belum sempurna).`
             : '';
 
-          Alert.alert(
-            'Latihan Belum Sempurna 🎯',
-            `Untuk membuka modul berikutnya, latihan soal modul harus diselesaikan dengan benar semua (100%).${scoreDetail}\n\nAyo selesaikan sekarang!`,
-            [
-              {
-                text: 'Kerjakan Latihan 🎯',
-                onPress: handleOpenQuiz,
-              },
-              { text: 'Nanti Dulu', onPress: () => navigation.goBack(), style: 'cancel' },
-            ]
-          );
+          setCompletionModal({
+            type: 'quiz_required',
+            scoreDetail,
+            targetSet: finalSet,
+          });
         }
       }
+    } catch (err) {
+      console.warn('handleNext error:', err?.message || err);
+    } finally {
+      setIsSubmitting(false);
     }
-  };
-
-  const handleOpenQuiz = () => {
-    if (!currentSet) return;
-    navigation.navigate('Quiz', {
-      moduleId: module.id,
-      setelahPelajaran: currentSet.setelahPelajaran,
-    });
   };
 
   const isFirstPage = lessonIndex === 0 && pageIndex === 0;
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar backgroundColor="#FAF9F5" barStyle="dark-content" />
 
       {/* ── 1. HEADER DETAIL MODUL ─────────────────────────────────── */}
@@ -276,7 +276,7 @@ export default function LessonScreen({ route, navigation }) {
           ))}
         </View>
 
-        <View style={{ height: 130 }} />
+        <View style={{ height: 24 }} />
       </ScrollView>
 
       {/* ── 3. STICKY FOOTER BAWAH (3D BEVEL BUTTONS) ──────────────── */}
@@ -290,7 +290,7 @@ export default function LessonScreen({ route, navigation }) {
               currentSetResult && !isSetCompleted && styles.btnExerciseRetry,
             ]}
             activeOpacity={0.85}
-            onPress={handleOpenQuiz}
+            onPress={() => handleOpenQuiz(currentSet)}
           >
             <Text
               style={[
@@ -332,7 +332,8 @@ export default function LessonScreen({ route, navigation }) {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.btnNavPrimary}
+            style={[styles.btnNavPrimary, isSubmitting && styles.btnNavDisabled]}
+            disabled={isSubmitting}
             activeOpacity={0.85}
             onPress={handleNext}
           >
@@ -349,6 +350,97 @@ export default function LessonScreen({ route, navigation }) {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Modal Penyelesaian Modul / Ajakan Latihan */}
+      <Modal
+        transparent
+        animationType="fade"
+        visible={!!completionModal}
+        onRequestClose={() => setCompletionModal(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalMascotWrap}>
+              <MascotHead width={72} height={72} />
+            </View>
+
+            {completionModal?.type === 'completed' ? (
+              <>
+                <Text style={styles.modalTitle}>Modul Selesai! 🎉</Text>
+                <Text style={styles.modalDesc}>
+                  {`Selamat! Kamu telah menyelesaikan modul "${module.judul}" dengan seluruh latihan tuntas 100%.${
+                    completionModal.nextMod
+                      ? ` Modul ${completionModal.nextMod.urutan} (${completionModal.nextMod.judul}) sekarang sudah terbuka!`
+                      : ''
+                  }`}
+                </Text>
+
+                {completionModal.nextMod && (
+                  <TouchableOpacity
+                    style={styles.modalBtnPrimary}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      const nextMod = completionModal.nextMod;
+                      setCompletionModal(null);
+                      navigation.replace('LessonDetail', {
+                        moduleId: nextMod.id,
+                        initialLessonIndex: 0,
+                        initialPageIndex: 0,
+                      });
+                    }}
+                  >
+                    <Text style={styles.modalBtnPrimaryText}>
+                      {`Buka Modul ${completionModal.nextMod.urutan} 🚀`}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={styles.modalBtnSecondary}
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    setCompletionModal(null);
+                    navigation.navigate('Dashboard', { screen: 'Belajar' });
+                  }}
+                >
+                  <Text style={styles.modalBtnSecondaryText}>Ke Daftar Modul</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <Text style={styles.modalTitle}>Latihan Belum Sempurna 🎯</Text>
+                <Text style={styles.modalDesc}>
+                  {`Semua materi sudah selesai kamu baca! Untuk menyelesaikan modul dan membuka modul berikutnya, kerjakan latihan soal modul hingga benar semua (100%).${
+                    completionModal?.scoreDetail || ''
+                  }`}
+                </Text>
+
+                {completionModal?.targetSet && (
+                  <TouchableOpacity
+                    style={styles.modalBtnPrimary}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      const targetSet = completionModal.targetSet;
+                      setCompletionModal(null);
+                      handleOpenQuiz(targetSet);
+                    }}
+                  >
+                    <Text style={styles.modalBtnPrimaryText}>Kerjakan Latihan 🎯</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={styles.modalBtnSecondary}
+                  activeOpacity={0.85}
+                  onPress={() => setCompletionModal(null)}
+                >
+                  <Text style={styles.modalBtnSecondaryText}>Nanti Dulu</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -517,16 +609,12 @@ const styles = StyleSheet.create({
 
   // ── STICKY FOOTER (3D BUTTONS) ───────────────────────────────
   stickyFooter: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
     backgroundColor: '#FAF9F5',
     borderTopWidth: 1.5,
     borderTopColor: '#EAE6DC',
     paddingHorizontal: 20,
     paddingTop: 10,
-    paddingBottom: 20,
+    paddingBottom: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.05,
@@ -621,5 +709,77 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#FFFFFF',
     letterSpacing: 0.2,
+  },
+
+  // ── MODAL PENYELESAIAN ───────────────────────────────────────
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+  },
+  modalMascotWrap: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  modalTitle: {
+    fontFamily: 'FeatherBold',
+    fontSize: 21,
+    color: '#1E5E3A',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  modalDesc: {
+    fontSize: 13.5,
+    color: '#475569',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  modalBtnPrimary: {
+    width: '100%',
+    height: 48,
+    backgroundColor: '#2F7D46',
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: 4,
+    borderBottomColor: '#1E5E3A',
+    marginBottom: 10,
+  },
+  modalBtnPrimaryText: {
+    fontFamily: 'FeatherBold',
+    fontSize: 14.5,
+    color: '#FFFFFF',
+  },
+  modalBtnSecondary: {
+    width: '100%',
+    height: 44,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  modalBtnSecondaryText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#475569',
   },
 });
