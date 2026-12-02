@@ -29,7 +29,6 @@ import {
   IconRepeat,
   IconBook,
   IconChevronRight,
-  IconStar,
 } from '../../components/ui/Icons';
 
 /**
@@ -145,16 +144,6 @@ export default function CourseListScreen({ navigation }) {
             <View style={styles.heroStatItem}>
               <Text style={styles.heroStatVal}>{overall.percentage}%</Text>
               <Text style={styles.heroStatLbl}>Total Progres</Text>
-            </View>
-
-            <View style={styles.heroDivider} />
-
-            <View style={styles.heroStatItem}>
-              <View style={styles.starRow}>
-                <IconStar size={16} color="#FACC15" filled={true} />
-                <Text style={styles.heroStatVal}>{overall.completedModulesCount * 3}</Text>
-              </View>
-              <Text style={styles.heroStatLbl}>Bintang</Text>
             </View>
           </View>
 
@@ -444,6 +433,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   heroStatItem: {
+    flex: 1,
     alignItems: 'center',
   },
   heroStatVal: {
@@ -461,11 +451,6 @@ const styles = StyleSheet.create({
     width: 1,
     height: 24,
     backgroundColor: 'rgba(255, 255, 255, 0.2)',
-  },
-  starRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
   },
   overallTrack: {
     height: 8,

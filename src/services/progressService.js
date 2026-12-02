@@ -45,8 +45,8 @@ export async function getUserCompletedLessons(userId) {
 }
 
 /**
- * Menghitung jumlah bintang, pelajaran selesai, dan XP modul yang terkumpul.
- * Menggabungkan progres permainan (game), progres modul belajar, dan tabel lesson_progress.
+ * Menghitung jumlah bintang permainan, pelajaran selesai, dan XP modul yang terkumpul.
+ * Bintang hanya berasal dari progres permainan (game); modul belajar hanya menyumbang progres & XP.
  */
 export async function getUserAdventureStats(userId) {
   try {
@@ -62,16 +62,14 @@ export async function getUserAdventureStats(userId) {
     const completedModulesCount = MODUL_BELAJAR.filter((m) =>
       isModuleCompleted(m, belajarProgress)
     ).length;
-    const moduleStars = completedModulesCount * 3;
     const earnedModuleXp = completedModulesCount * 50;
 
     if (!userId) {
       return {
-        totalStars: gameStars + moduleStars,
+        totalStars: gameStars,
         completedLessonsCount: belajarCompletedLessons,
         completedModulesCount,
         gameStars,
-        moduleStars,
         earnedModuleXp,
       };
     }
@@ -83,14 +81,12 @@ export async function getUserAdventureStats(userId) {
 
     const supabaseLessonsCount = progress?.length || 0;
     const completedLessonsCount = Math.max(supabaseLessonsCount, belajarCompletedLessons);
-    const totalStars = gameStars + moduleStars + supabaseLessonsCount;
 
     return {
-      totalStars,
+      totalStars: gameStars,
       completedLessonsCount,
       completedModulesCount,
       gameStars,
-      moduleStars,
       earnedModuleXp,
     };
   } catch (err) {
@@ -100,7 +96,6 @@ export async function getUserAdventureStats(userId) {
       completedLessonsCount: 0,
       completedModulesCount: 0,
       gameStars: fallbackStars,
-      moduleStars: 0,
       earnedModuleXp: 0,
     };
   }

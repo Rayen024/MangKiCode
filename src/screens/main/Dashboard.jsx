@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,11 +12,17 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import Svg, { Path, G, Circle } from 'react-native-svg';
 import { supabase } from '../../services/supabase';
-import { getActiveCourse, getCourses } from '../../services/courseService';
+import { MODUL_BELAJAR } from '../../data/modulBelajar';
 import { getUserAdventureStats, getUserProfile } from '../../services/progressService';
 import { resetGameProgressMemory } from '../../utils/gameProgress';
-import { resetBelajarProgressMemory } from '../../services/belajarProgressService';
+import {
+  STATUS_MODUL,
+  getModuleStatus,
+  loadBelajarProgress,
+  resetBelajarProgressMemory,
+} from '../../services/belajarProgressService';
 import CourseListScreen from '../courses/CourseListScreen';
 import ProfileScreen from '../profile/ProfileScreen';
 import MascotHead from '../../components/ui/MascotHead';
@@ -27,9 +33,56 @@ import {
   IconGamepad,
   IconHome,
   IconSprout,
-  IconStar,
   IconUser,
 } from '../../components/ui/Icons';
+
+function BerandaFoliageBackdrop() {
+  return (
+    <View style={styles.foliageLayer} pointerEvents="none">
+      {/* Daun sudut kanan atas */}
+      <View style={styles.foliageTopRight}>
+        <Svg width={145} height={135} viewBox="0 0 145 135">
+          <G opacity={0.32}>
+            <Path d="M155 -5 C110 5, 88 34, 100 74 C132 58, 152 30, 155 -5 Z" fill="#86EFAC" />
+            <Path d="M128 -12 C86 -10, 52 14, 56 50 C92 48, 120 24, 128 -12 Z" fill="#BBF7D0" />
+            <Path d="M142 6 L104 60 M118 4 L70 40" stroke="#16A34A" strokeWidth={2} strokeLinecap="round" opacity={0.45} />
+          </G>
+        </Svg>
+      </View>
+
+      {/* Daun sisi tengah kiri */}
+      <View style={styles.foliageMidLeft}>
+        <Svg width={86} height={86} viewBox="0 0 80 80">
+          <G transform="rotate(34 40 40)" opacity={0.32}>
+            <Path d="M40 6 C58 18, 68 42, 40 72 C12 42, 22 18, 40 6 Z" fill="#BBF7D0" />
+            <Path d="M40 14 L40 72 M40 32 L52 24 M40 46 L27 37" stroke="#22C55E" strokeWidth={2} strokeLinecap="round" fill="none" />
+          </G>
+        </Svg>
+      </View>
+
+      {/* Semak daun bawah kiri & kanan */}
+      <View style={styles.foliageBottomLeft}>
+        <Svg width={150} height={125} viewBox="0 0 150 125">
+          <G opacity={0.32}>
+            <Path d="M-10 130 C-4 84, 22 58, 58 64 C46 98, 24 122, -10 130 Z" fill="#4ADE80" opacity={0.65} />
+            <Path d="M10 132 C30 92, 64 78, 94 90 C76 118, 44 132, 10 132 Z" fill="#86EFAC" />
+            <Circle cx="82" cy="68" r="3" fill="#FDE047" opacity={0.65} />
+          </G>
+        </Svg>
+      </View>
+
+      <View style={styles.foliageBottomRight}>
+        <Svg width={150} height={125} viewBox="0 0 150 125">
+          <G opacity={0.32}>
+            <Path d="M160 130 C154 84, 128 58, 92 64 C104 98, 126 122, 160 130 Z" fill="#4ADE80" opacity={0.65} />
+            <Path d="M140 132 C120 92, 86 78, 56 90 C74 118, 106 132, 140 132 Z" fill="#86EFAC" />
+            <Circle cx="68" cy="70" r="3" fill="#FDE047" opacity={0.65} />
+          </G>
+        </Svg>
+      </View>
+    </View>
+  );
+}
 
 export default function Dashboard() {
   const navigation = useNavigation();
@@ -37,8 +90,11 @@ export default function Dashboard() {
 
   // State
   const [profile, setProfile] = useState(null);
-  const [activeCourse, setActiveCourse] = useState(null);
-  const [allCourses, setAllCourses] = useState([]);
+  const [belajarProgress, setBelajarProgress] = useState({
+    completedLessons: [],
+    completedExerciseSets: {},
+    lastPosition: {},
+  });
   const [stats, setStats] = useState({ totalStars: 0, completedLessonsCount: 0 });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -60,9 +116,10 @@ export default function Dashboard() {
 
       if (user) {
         // Ambil data profile & progress (termasuk bintang permainan & modul belajar)
-        const [prof, userStats] = await Promise.all([
+        const [prof, userStats, moduleProg] = await Promise.all([
           getUserProfile(user.id),
           getUserAdventureStats(user.id),
+          loadBelajarProgress(user.id),
         ]);
         const baseProfile = prof || {
           full_name: user.email?.split('@')[0] || 'Jek',
@@ -72,18 +129,21 @@ export default function Dashboard() {
         const effectiveXp = Math.max(baseProfile.xp || 0, userStats.earnedModuleXp || 0);
         setProfile({ ...baseProfile, xp: effectiveXp });
         setStats(userStats);
+        if (moduleProg) {
+          setBelajarProgress(moduleProg);
+        }
       } else {
         // Demo profile jika belum login
-        const guestStats = await getUserAdventureStats(null);
+        const [guestStats, moduleProg] = await Promise.all([
+          getUserAdventureStats(null),
+          loadBelajarProgress(null),
+        ]);
         setProfile({ full_name: 'Jek', streak: 0, xp: guestStats.earnedModuleXp || 0 });
         setStats(guestStats);
+        if (moduleProg) {
+          setBelajarProgress(moduleProg);
+        }
       }
-
-      // 2. Ambil data courses & active course
-      const courses = await getCourses();
-      setAllCourses(courses);
-      const active = await getActiveCourse('pengenalan-coding');
-      setActiveCourse(active);
     } catch (err) {
       console.warn('loadDashboardData error:', err.message);
     } finally {
@@ -125,9 +185,24 @@ export default function Dashboard() {
     return profile.full_name.trim().split(' ')[0];
   };
 
-  const totalLessons = activeCourse?.lessons?.length || 3;
-  const currentLessonIndex = stats.completedLessonsCount < totalLessons ? stats.completedLessonsCount + 1 : totalLessons;
-  const currentLesson = activeCourse?.lessons?.[currentLessonIndex - 1] || { title: 'Dasar Pemrograman' };
+  const completedLessonIds = belajarProgress?.completedLessons || [];
+  const totalModules = MODUL_BELAJAR.length;
+  const completedModulesCount = MODUL_BELAJAR.filter(
+    m => getModuleStatus(m, MODUL_BELAJAR, belajarProgress) === STATUS_MODUL.SELESAI
+  ).length;
+  const allModulesDone = completedModulesCount >= totalModules;
+
+  const activeModule =
+    MODUL_BELAJAR.find(m => {
+      const st = getModuleStatus(m, MODUL_BELAJAR, belajarProgress);
+      return st === STATUS_MODUL.SEDANG_DIPELAJARI || st === STATUS_MODUL.TERSEDIA;
+    }) || MODUL_BELAJAR[totalModules - 1];
+
+  const currentModuleNumber = allModulesDone ? totalModules : activeModule.urutan;
+  const totalLessons = activeModule.pelajaran.length;
+  const currentLesson =
+    activeModule.pelajaran.find(p => !completedLessonIds.includes(p.id)) ||
+    activeModule.pelajaran[totalLessons - 1];
 
   if (loading) {
     return (
@@ -173,165 +248,170 @@ export default function Dashboard() {
       );
     }
 
-    // TAB UTAMA: Beranda (Sesuai Referensi Gambar)
+    // TAB UTAMA: Beranda
     return (
-      <ScrollView
-        style={styles.scrollArea}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#2F7D46']} />}
-      >
-        {/* ── 1. HEADER (Halo, Jek! & Streak pill) ────────────────── */}
-        <View style={styles.topHeaderRow}>
-          <View style={styles.greetingCol}>
-            <Text style={styles.greetingTitle}>Halo, {getFirstName()}!</Text>
-            <Text style={styles.greetingSubtitle}>
-              Pisang berikutnya ada di Level {activeCourse?.order_index || 1}.
-            </Text>
-          </View>
+      <View style={styles.berandaWrapper}>
+        <BerandaFoliageBackdrop />
 
-          {/* Streak Badge Pill */}
-          <View style={styles.streakBadge}>
-            <IconSprout size={16} color="#4D7C0F" />
-            <Text style={styles.streakText}>{profile?.streak ?? 0} hari</Text>
-          </View>
-        </View>
-
-        {/* ── 2. HERO CARD HIJAU (Mulai petualanganmu) ───────────── */}
-        <View style={styles.heroCard}>
-          {/* Maskot Kepala di Pojok Kanan Atas */}
-          <View style={styles.mascotCornerWrapper}>
-            <MascotHead width={78} height={78} />
-          </View>
-
-          <Text style={styles.heroPretitle}>Mulai petualanganmu</Text>
-          <Text style={styles.heroTitle}>{activeCourse?.title || 'Pengenalan Coding'}</Text>
-          <Text style={styles.heroProgress}>
-            Pelajaran {currentLessonIndex} dari {totalLessons}
-          </Text>
-
-          {/* Tombol Kuning: Lanjutkan Belajar */}
-          <TouchableOpacity
-            style={styles.heroActionBtn}
-            activeOpacity={0.85}
-            onPress={() => setActiveTab('Belajar')}
-          >
-            <Text style={styles.heroActionBtnText}>Lanjutkan Belajar</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* ── 3. JEJAK PETUALANGANMU ─────────────────────────────── */}
-        <View style={styles.sectionWrap}>
-          <Text style={styles.sectionHeading}>Jejak petualanganmu</Text>
-
-          {/* Trail / Road Stepper */}
-          <View style={styles.trailContainer}>
-            {/* Node 1: Kotak Kuning / Gold (Level saat ini) */}
-            <View style={styles.trailActiveBox}>
-              <View style={styles.trailActiveInner} />
-            </View>
-
-            {/* Garis Penghubung & Bulatan Stepper */}
-            <View style={styles.trailTrackLine} />
-
-            <View style={styles.trailCirclesRow}>
-              {[...Array(8)].map((_, i) => (
-                <View
-                  key={i}
-                  style={[
-                    styles.trailCircleNode,
-                    i < stats.completedLessonsCount ? styles.trailCircleCompleted : null,
-                  ]}
-                />
-              ))}
-            </View>
-          </View>
-
-          <Text style={styles.trailCaption}>
-            {stats.completedLessonsCount > 0 || stats.totalStars > 0 ? 'Luar biasa!' : 'Petualangan baru dimulai!'} {stats.totalStars} bintang terkumpul.
-          </Text>
-        </View>
-
-        {/* ── 4. MISI HARI INI ───────────────────────────────────── */}
-        <View style={styles.sectionWrap}>
-          <Text style={styles.sectionHeading}>Misi hari ini</Text>
-
-          <View style={styles.missionCard}>
-            <View style={styles.missionInfoCol}>
-              <Text style={styles.missionTitle}>Selesaikan materi</Text>
-              <Text style={styles.missionCourseName}>{activeCourse?.title || 'Pengenalan Coding'}</Text>
-              <Text style={styles.missionTopic}>
-                Topik: {currentLesson?.title || 'Dasar Pemrograman'}
+        <ScrollView
+          style={styles.scrollArea}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#2F7D46']} />}
+        >
+          {/* ── 1. HEADER (Halo, Jek! & Streak pill) ────────────────── */}
+          <View style={styles.topHeaderRow}>
+            <View style={styles.greetingCol}>
+              <Text style={styles.greetingTitle}>Halo, {getFirstName()}!</Text>
+              <Text style={styles.greetingSubtitle}>
+                Pisang berikutnya ada di Modul {activeModule.urutan}.
               </Text>
             </View>
 
+            {/* Streak Badge Pill */}
+            <View style={styles.streakBadge}>
+              <IconSprout size={16} color="#15803D" />
+              <Text style={styles.streakText}>{profile?.streak ?? 0} hari</Text>
+            </View>
+          </View>
+
+          {/* ── 2. HERO CARD HIJAU HUTAN (Mulai petualanganmu) ─────── */}
+          <View style={styles.heroCard}>
+            <View style={styles.heroDecorCircleOne} />
+            <View style={styles.heroDecorCircleTwo} />
+
+            {/* Daun dekoratif halus di sudut hero */}
+            <View style={styles.heroLeafCorner} pointerEvents="none">
+              <Svg width={90} height={90} viewBox="0 0 90 90">
+                <G opacity={0.18}>
+                  <Path d="M90 0 C54 6, 34 28, 42 62 C68 50, 84 26, 90 0 Z" fill="#86EFAC" />
+                  <Path d="M70 -6 C38 -4, 18 16, 22 42 C48 40, 66 20, 70 -6 Z" fill="#BBF7D0" />
+                </G>
+              </Svg>
+            </View>
+
+            {/* Maskot Kepala di Pojok Kanan Atas */}
+            <View style={styles.mascotCornerWrapper}>
+              <MascotHead width={78} height={78} />
+            </View>
+
+            <View style={styles.heroPill}>
+              <Text style={styles.heroPillText}>MULAI PETUALANGANMU</Text>
+            </View>
+            <Text style={styles.heroTitle}>{activeModule.judul}</Text>
+            <View style={styles.heroProgressPill}>
+              <Text style={styles.heroProgress}>
+                {allModulesDone
+                  ? `Modul ${totalModules} dari ${totalModules} • Selesai ✓`
+                  : `Modul ${currentModuleNumber} dari ${totalModules}`}
+              </Text>
+            </View>
+
+            {/* Tombol Kuning: Lanjutkan Belajar */}
             <TouchableOpacity
-              style={styles.missionBtn}
+              style={styles.heroActionBtn}
               activeOpacity={0.85}
               onPress={() => setActiveTab('Belajar')}
             >
-              <Text style={styles.missionBtnText}>Mulai Belajar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* ── 5. AKSES CEPAT ─────────────────────────────────────── */}
-        <View style={styles.sectionWrap}>
-          <Text style={styles.sectionHeading}>Akses cepat</Text>
-
-          <View style={styles.quickAccessRow}>
-            {/* Chip Level 1 */}
-            <TouchableOpacity
-              style={styles.quickChip}
-              activeOpacity={0.8}
-              onPress={() =>
-                setModalInfo({
-                  title: 'Level 1: Pengenalan Coding',
-                  desc: 'Mempelajari sintaks dasar komputer dan perintah pertama.',
-                })
-              }
-            >
-              <IconCodeChip size={15} color="#475569" />
-              <Text style={styles.quickChipText}>Level 1</Text>
-            </TouchableOpacity>
-
-            {/* Chip Level 2 */}
-            <TouchableOpacity
-              style={styles.quickChip}
-              activeOpacity={0.8}
-              onPress={() =>
-                setModalInfo({
-                  title: 'Level 2: Struktur Data',
-                  desc: 'Mempelajari penyimpanan kumpulan data seperti Array & List.',
-                })
-              }
-            >
-              <IconCodeChip size={15} color="#475569" />
-              <Text style={styles.quickChipText}>Level 2</Text>
+              <Text style={styles.heroActionBtnText}>Lanjutkan Belajar</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Chip Pengenalan Algoritma */}
-          <View style={styles.quickAccessRowSecond}>
-            <TouchableOpacity
-              style={styles.quickChip}
-              activeOpacity={0.8}
-              onPress={() =>
-                setModalInfo({
-                  title: 'Pengenalan Algoritma',
-                  desc: 'Materi terstruktur untuk melatih logika berpikir komputasional.',
-                })
-              }
-            >
-              <IconCheck size={14} color="#2F7D46" />
-              <Text style={styles.quickChipText}>Pengenalan Algoritma</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+          {/* ── 3. JEJAK PETUALANGANMU ─────────────────────────────── */}
+          <View style={styles.sectionWrap}>
+            <Text style={styles.sectionHeading}>Jejak petualanganmu</Text>
 
-        {/* Spacer bawah agar tidak terhalang navbar */}
-        <View style={{ height: 32 }} />
-      </ScrollView>
+            <View style={styles.trailCard}>
+              {/* Trail / Road Stepper */}
+              <View style={styles.trailContainer}>
+                {/* Node 1: Kotak Kuning / Gold (Level saat ini) */}
+                <View style={styles.trailActiveBox}>
+                  <View style={styles.trailActiveInner} />
+                </View>
+
+                {/* Garis Penghubung & Bulatan Stepper */}
+                <View style={styles.trailTrackLine} />
+
+                <View style={styles.trailCirclesRow}>
+                  {[...Array(8)].map((_, i) => (
+                    <View
+                      key={i}
+                      style={[
+                        styles.trailCircleNode,
+                        i < stats.completedLessonsCount ? styles.trailCircleCompleted : null,
+                      ]}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <Text style={styles.trailCaption}>
+                {stats.completedLessonsCount > 0 || stats.totalStars > 0 ? 'Luar biasa!' : 'Petualangan baru dimulai!'} {stats.totalStars} bintang terkumpul.
+              </Text>
+            </View>
+          </View>
+
+          {/* ── 4. MISI HARI INI ───────────────────────────────────── */}
+          <View style={styles.sectionWrap}>
+            <Text style={styles.sectionHeading}>Misi hari ini</Text>
+
+            <View style={styles.missionCard}>
+              <View style={styles.missionInfoCol}>
+                <Text style={styles.missionTitle}>Selesaikan materi</Text>
+                <Text style={styles.missionCourseName}>
+                  Modul {activeModule.urutan}: {activeModule.judul}
+                </Text>
+                <Text style={styles.missionTopic}>
+                  Topik: {currentLesson?.judul || 'Apa itu Algoritma?'}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={styles.missionBtn}
+                activeOpacity={0.85}
+                onPress={() => setActiveTab('Belajar')}
+              >
+                <Text style={styles.missionBtnText}>Mulai Belajar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* ── 5. AKSES CEPAT ─────────────────────────────────────── */}
+          <View style={styles.sectionWrap}>
+            <Text style={styles.sectionHeading}>Akses cepat</Text>
+
+            <View style={styles.quickAccessRow}>
+              {MODUL_BELAJAR.map(mod => {
+                const modStatus = getModuleStatus(mod, MODUL_BELAJAR, belajarProgress);
+                const isDone = modStatus === STATUS_MODUL.SELESAI;
+                return (
+                  <TouchableOpacity
+                    key={mod.id}
+                    style={styles.quickChip}
+                    activeOpacity={0.8}
+                    onPress={() =>
+                      setModalInfo({
+                        title: `Modul ${mod.urutan}: ${mod.judul}`,
+                        desc: `${mod.deskripsi}\n\n${mod.pelajaran.length} pelajaran • ±${mod.estimasiMenit} menit`,
+                      })
+                    }
+                  >
+                    {isDone ? (
+                      <IconCheck size={14} color="#1E5E3A" />
+                    ) : (
+                      <IconCodeChip size={15} color="#475569" />
+                    )}
+                    <Text style={styles.quickChipText}>{mod.judul}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Spacer bawah agar tidak terhalang navbar */}
+          <View style={styles.bottomSpacer} />
+        </ScrollView>
+      </View>
     );
   };
 
@@ -461,13 +541,46 @@ const styles = StyleSheet.create({
   mainContent: {
     flex: 1,
   },
+  berandaWrapper: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: '#FAF9F5',
+  },
+  foliageLayer: {
+    ...StyleSheet.absoluteFillObject,
+    overflow: 'hidden',
+  },
+  foliageTopRight: {
+    position: 'absolute',
+    top: 10,
+    right: -12,
+  },
+  foliageMidLeft: {
+    position: 'absolute',
+    top: '46%',
+    left: -26,
+  },
+  foliageBottomLeft: {
+    position: 'absolute',
+    bottom: -10,
+    left: -10,
+  },
+  foliageBottomRight: {
+    position: 'absolute',
+    bottom: -10,
+    right: -10,
+  },
   scrollArea: {
     flex: 1,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 48,
     paddingBottom: 24,
+  },
+  bottomSpacer: {
+    height: 32,
   },
 
   // ── 1. HEADER ──────────────────────────────────────────────────
@@ -488,7 +601,7 @@ const styles = StyleSheet.create({
   },
   greetingSubtitle: {
     fontSize: 13.5,
-    color: '#71717A',
+    color: '#64748B',
     fontWeight: '500',
     marginTop: 4,
   },
@@ -499,68 +612,110 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#FEF08A',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
     gap: 6,
   },
   streakText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#4D7C0F',
+    color: '#166534',
   },
 
   // ── 2. HERO CARD ───────────────────────────────────────────────
   heroCard: {
-    backgroundColor: '#3DBE68',
+    backgroundColor: '#1E5E3A',
     borderRadius: 28,
-    paddingTop: 24,
+    paddingTop: 22,
     paddingBottom: 20,
     paddingHorizontal: 22,
     position: 'relative',
+    overflow: 'hidden',
     marginBottom: 24,
-    shadowColor: '#2F7D46',
+    shadowColor: '#1E5E3A',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.22,
     shadowRadius: 10,
-    elevation: 4,
+    elevation: 5,
+  },
+  heroDecorCircleOne: {
+    position: 'absolute',
+    top: -32,
+    left: -26,
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  heroDecorCircleTwo: {
+    position: 'absolute',
+    bottom: -42,
+    right: -24,
+    width: 115,
+    height: 115,
+    borderRadius: 58,
+    backgroundColor: 'rgba(250, 204, 21, 0.08)',
+  },
+  heroLeafCorner: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
   },
   mascotCornerWrapper: {
     position: 'absolute',
-    top: 4,
+    top: 10,
     right: 14,
   },
-  heroPretitle: {
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.9)',
-    fontWeight: '600',
-    marginBottom: 4,
+  heroPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#2A7A4E',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginBottom: 8,
+  },
+  heroPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#86EFAC',
+    letterSpacing: 0.6,
   },
   heroTitle: {
     fontFamily: 'FeatherBold',
     fontSize: 24,
     color: '#FFFFFF',
     letterSpacing: 0.3,
-    marginBottom: 14,
+    maxWidth: '72%',
+    marginBottom: 10,
   },
-  heroProgress: {
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.95)',
-    fontWeight: '600',
+  heroProgressPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#164E2F',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     marginBottom: 16,
   },
+  heroProgress: {
+    fontSize: 12.5,
+    color: '#D1FAE5',
+    fontWeight: '700',
+  },
   heroActionBtn: {
-    backgroundColor: '#F5B82E',
+    backgroundColor: '#FACC15',
     borderRadius: 18,
     paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
     borderBottomWidth: 4,
-    borderBottomColor: '#D99B00',
+    borderBottomColor: '#CA8A04',
   },
   heroActionBtnText: {
     fontFamily: 'FeatherBold',
     fontSize: 16,
-    color: '#262626',
+    color: '#422006',
     letterSpacing: 0.3,
   },
 
@@ -569,10 +724,20 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   sectionHeading: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#27272A',
+    fontFamily: 'FeatherBold',
+    fontSize: 17,
+    color: '#1E293B',
     marginBottom: 12,
+  },
+  trailCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderBottomWidth: 3.5,
+    borderBottomColor: '#CBD5E1',
   },
   trailContainer: {
     flexDirection: 'row',
@@ -636,8 +801,10 @@ const styles = StyleSheet.create({
   missionCard: {
     backgroundColor: '#FEF9C3',
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#FEF08A',
+    borderWidth: 1.5,
+    borderColor: '#FDE047',
+    borderBottomWidth: 4,
+    borderBottomColor: '#EAB308',
     padding: 18,
     flexDirection: 'row',
     alignItems: 'center',
@@ -649,13 +816,13 @@ const styles = StyleSheet.create({
   },
   missionTitle: {
     fontSize: 13.5,
-    fontWeight: '600',
-    color: '#422006',
+    fontWeight: '700',
+    color: '#854D0E',
     marginBottom: 2,
   },
   missionCourseName: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontFamily: 'FeatherBold',
+    fontSize: 15,
     color: '#292524',
     marginBottom: 4,
   },
@@ -665,14 +832,14 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   missionBtn: {
-    backgroundColor: '#2F7D46',
+    backgroundColor: '#1E5E3A',
     borderRadius: 14,
     paddingHorizontal: 16,
     paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
     borderBottomWidth: 3,
-    borderBottomColor: '#1E5E3A',
+    borderBottomColor: '#164E2F',
   },
   missionBtnText: {
     fontSize: 13,
@@ -683,18 +850,17 @@ const styles = StyleSheet.create({
   // ── 5. AKSES CEPAT ─────────────────────────────────────────────
   quickAccessRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
-    marginBottom: 10,
-  },
-  quickAccessRowSecond: {
-    flexDirection: 'row',
   },
   quickChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
     borderColor: '#E2E8F0',
+    borderBottomWidth: 3,
+    borderBottomColor: '#CBD5E1',
     borderRadius: 20,
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -723,7 +889,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   activeIconPill: {
-    backgroundColor: '#FDE047',
+    backgroundColor: '#FEF08A',
     paddingHorizontal: 18,
     paddingVertical: 4,
     borderRadius: 16,
